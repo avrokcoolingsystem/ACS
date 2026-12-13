@@ -11,7 +11,7 @@
 <script type="module">
   // ---------------- FIREBASE (Avrok login + cloud bill history) ----------------
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-  import { getDatabase, ref, update, remove, get, set, query, orderByChild, equalTo } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+  import { getDatabase, ref, update, remove, get, set, query, orderByChild, equalTo, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
   import { getStorage, ref as storageRef, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js";
   import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithCredential, onAuthStateChanged, signOut, deleteUser, signInWithEmailAndPassword, createUserWithEmailAndPassword, EmailAuthProvider, linkWithCredential, updatePassword, sendEmailVerification } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 
@@ -796,6 +796,26 @@
     (await get(ref(fbDb, 'employees'))).forEach(ch => { const v = ch.val() || {}; if(v.active && !v.deleted && !v.purged) out.push({ uid: ch.key, name: v.name || v.empId, empId: v.empId }); });
     return out;
   };
+  // Bill number jaisa serial Booking No.: ACS/SRV/<saal>/<0001>. Manager ke app mein, booking ke time ke hisaab se lagta hai.
+  // Sirf website visit (booking nahi ki) ko number nahi milta.
+  let ordNumbering = Promise.resolve(); // ek ke baad ek, taaki ek order ko do number na milein
+  window.numberServiceOrders = function(list){
+    ordManagerOnly();
+    const run = ordNumbering.then(async () => {
+      const todo = list.filter(o => !o.orderNo && o.service !== 'Visit (booking nahi ki)').sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+      for(const o of todo){
+        const have = await get(ref(fbDb, 'serviceOrders/' + o.id + '/orderNo'));
+        if(have.exists()){ o.orderNo = have.val(); continue; }
+        const year = new Date(o.createdAt || Date.now()).getFullYear();
+        const c = await runTransaction(ref(fbDb, 'orderCounter/' + year), n => (n || 0) + 1);
+        const no = 'ACS/SRV/' + year + '/' + String(c.snapshot.val()).padStart(4, '0');
+        const r = await runTransaction(ref(fbDb, 'serviceOrders/' + o.id + '/orderNo'), old => old ? undefined : no);
+        o.orderNo = r.snapshot.val() || no;
+      }
+    });
+    ordNumbering = run.catch(() => {});
+    return run;
+  };
   // Order kisi employee ko dena + record rakhna (kis ko kaunsi service di)
   window.assignServiceOrder = async function(o, emp){
     ordManagerOnly();
@@ -804,7 +824,7 @@
       [base + 'assignedTo']: emp.uid, [base + 'assignedName']: emp.name, [base + 'assignedAt']: now,
       [base + 'status']: 'assigned', [base + 'completedAt']: null, [base + 'approvedAt']: null,
       ['orderHistory/' + o.id + '_' + now]: { orderId: o.id, empUid: emp.uid, empId: emp.empId, empName: emp.name,
-        customer: o.name || 'Customer', phone: o.phone || '', service: o.service || '-', assignedAt: now, status: 'assigned' }
+        orderNo: o.orderNo || '', customer: o.name || 'Customer', phone: o.phone || '', service: o.service || '-', assignedAt: now, status: 'assigned' }
     };
     if(o.assignedAt && o.status !== 'done') ch['orderHistory/' + ordHistKey(o) + '/status'] = 'transferred';
     await update(ref(fbDb), ch);
@@ -1761,6 +1781,7 @@
 .ord-act .del{border-color:#d33;color:#d33}
 .ord-empty,.ord-lock{text-align:center;color:#667;padding:26px 10px;font-size:14px;line-height:1.55}
 .ord-lock button{margin-top:12px;padding:11px 18px;border-radius:10px;border:0;background:#1a3e8c;color:#fff;font-weight:700;font-size:14px;cursor:pointer}
+.ord-no{font-size:11.5px;font-weight:800;color:#8a6500;letter-spacing:.02em}
 .ord-pill.assigned{background:#e3ecfb;color:#1a3e8c}
 .ord-pill.completed{background:#ffe3c2;color:#8a4b00}
 .ord-transfer{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 4px}
@@ -5892,6 +5913,7 @@ async function ordersLoad(silent){
   try{
     ordersCache = await window.fetchServiceOrders();
     if(!ordIsEmp()){
+      try{ await window.numberServiceOrders(ordersCache); }catch(e){ console.warn('Booking number nahi laga:', e); }
       if(!ordEmployees || !silent){ try{ ordEmployees = await window.listOrderEmployees(); }catch(e){ console.warn(e); } }
       if(ordShowHistory) await ordersLoadHistory();
     }
@@ -5947,9 +5969,10 @@ function ordersRender(){
     }
     const row = (k, v) => '<div class="ord-row"><b>' + k + '</b><span>' + v + '</span></div>';
     return '<div class="ord-card' + (st === 'done' ? '' : ' is-new') + (openIds.has(o.id) ? ' open' : '') + '" data-id="' + id + '">'
-      + '<div class="ord-head" onclick="this.parentNode.classList.toggle(\'open\')"><div class="ord-main"><div class="ord-name">' + ordEsc(o.name || 'Customer') + '</div><div class="ord-meta">' + ordEsc(o.service || '-') + ' • ' + ordEsc(ordFmt(o.createdAt)) + '</div>'
+      + '<div class="ord-head" onclick="this.parentNode.classList.toggle(\'open\')"><div class="ord-main">' + (o.orderNo ? '<div class="ord-no">' + ordEsc(o.orderNo) + '</div>' : '') + '<div class="ord-name">' + ordEsc(o.name || 'Customer') + '</div><div class="ord-meta">' + ordEsc(o.service || '-') + ' • ' + ordEsc(ordFmt(o.createdAt)) + '</div>'
       + (!emp && o.assignedName ? '<div class="ord-meta">Diya: <b>' + ordEsc(o.assignedName) + '</b></div>' : '') + '</div><span class="ord-pill ' + st + '">' + (emp && st === 'assigned' ? 'KARNA HAI' : ORD_LABEL[st]) + '</span></div>'
       + '<div class="ord-det">'
+      + (o.orderNo ? row('Booking No.', ordEsc(o.orderNo)) : '')
       + row('Name', ordEsc(o.name || '-'))
       + row('Mobile', ordEsc(o.phone || 'Not given'))
       + row('Service', ordEsc(o.service || '-'))
@@ -5981,7 +6004,7 @@ function ordersHistoryHtml(){
       const o = ordersCache.find(x => x.id === h.orderId && x.assignedAt === h.assignedAt);
       const state = names[h.status] || (o && o.status === 'completed' ? 'Complete, approve baaki' : 'Chal rahi hai');
       const doneAt = h.completedAt || (o && o.completedAt);
-      return '<div><b>' + ordEsc(h.service) + '</b> • ' + ordEsc(h.customer) + (h.phone ? ' • ' + ordEsc(h.phone) : '') + '<br>Diya: ' + ordEsc(ordFmt(h.assignedAt))
+      return '<div>' + (h.orderNo ? ordEsc(h.orderNo) + '<br>' : '') + '<b>' + ordEsc(h.service) + '</b> • ' + ordEsc(h.customer) + (h.phone ? ' • ' + ordEsc(h.phone) : '') + '<br>Diya: ' + ordEsc(ordFmt(h.assignedAt))
         + (doneAt ? '<br>Complete: ' + ordEsc(ordFmt(doneAt)) : '') + '<br>Status: ' + ordEsc(state) + '</div>';
     }).join('') + '</details>';
   }).join('') + '</div>';

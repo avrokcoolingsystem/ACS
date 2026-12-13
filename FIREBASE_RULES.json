@@ -91,6 +91,9 @@
         "approvedAt": {
           ".validate": "auth != null && auth.token.email === 'avrok.ac.services.01@gmail.com' && auth.token.email_verified === true && newData.isNumber()"
         },
+        "orderNo": {
+          ".validate": "auth != null && auth.token.email === 'avrok.ac.services.01@gmail.com' && auth.token.email_verified === true && newData.isString() && newData.val().length <= 30"
+        },
         "$other": {
           ".validate": false
         }
@@ -102,6 +105,13 @@
     "orderHistory": {
       ".read": "auth != null && auth.token.email === 'avrok.ac.services.01@gmail.com' && auth.token.email_verified === true",
       ".write": "auth != null && auth.token.email === 'avrok.ac.services.01@gmail.com' && auth.token.email_verified === true"
+    },
+    "orderCounter": {
+      "$year": {
+        ".read": "auth != null && auth.token.email === 'avrok.ac.services.01@gmail.com' && auth.token.email_verified === true",
+        ".write": "auth != null && auth.token.email === 'avrok.ac.services.01@gmail.com' && auth.token.email_verified === true",
+        ".validate": "newData.isNumber()"
+      }
     }
   }
 }
