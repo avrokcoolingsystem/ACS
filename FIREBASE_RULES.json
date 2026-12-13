@@ -28,28 +28,80 @@
       "$uid": {
         ".write": "auth != null && ((auth.token.email === 'avrok.ac.services.01@gmail.com' && auth.token.email_verified === true) || (auth.uid === $uid && root.child('employees').child(auth.uid).child('active').val() === true))",
         ".validate": "newData.hasChildren(['password'])",
-        "password": { ".validate": "newData.isString() && newData.val().length >= 6 && newData.val().length <= 128" },
-        "$other":   { ".validate": false }
+        "password": {
+          ".validate": "newData.isString() && newData.val().length >= 6 && newData.val().length <= 128"
+        },
+        "$other": {
+          ".validate": false
+        }
       }
     },
     "serviceOrders": {
-      ".read": "auth != null && ((auth.token.email === 'avrok.ac.services.01@gmail.com' && auth.token.email_verified === true) || root.child('employees').child(auth.uid).child('active').val() === true)",
+      ".read": "auth != null && ((auth.token.email === 'avrok.ac.services.01@gmail.com' && auth.token.email_verified === true) || (root.child('employees').child(auth.uid).child('active').val() === true && query.orderByChild === 'assignedTo' && query.equalTo === auth.uid))",
       "$orderId": {
-        ".write": "(!data.exists() && newData.exists()) || (auth != null && ((auth.token.email === 'avrok.ac.services.01@gmail.com' && auth.token.email_verified === true) || root.child('employees').child(auth.uid).child('active').val() === true))",
+        ".write": "(!data.exists() && newData.exists()) || (auth != null && auth.token.email === 'avrok.ac.services.01@gmail.com' && auth.token.email_verified === true)",
         ".validate": "newData.hasChildren(['name','service','status','createdAt'])",
-        "name":      { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 100" },
-        "phone":     { ".validate": "newData.isString() && newData.val().length <= 20" },
-        "service":   { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 100" },
-        "message":   { ".validate": "newData.isString() && newData.val().length <= 1000" },
-        "source":    { ".validate": "newData.isString() && newData.val().length <= 100" },
-        "status":    { ".validate": "newData.isString() && (newData.val() === 'new' || (auth != null && newData.val() === 'done' && ((auth.token.email === 'avrok.ac.services.01@gmail.com' && auth.token.email_verified === true) || root.child('employees').child(auth.uid).child('active').val() === true)))" },
-        "createdAt": { ".validate": "newData.val() === now || newData.val() === data.val()" },
-        "lat":       { ".validate": "newData.isNumber() && newData.val() >= -90 && newData.val() <= 90" },
-        "lng":       { ".validate": "newData.isNumber() && newData.val() >= -180 && newData.val() <= 180" },
-        "accuracy":  { ".validate": "newData.isNumber() && newData.val() >= 0" },
-        "mapsLink":  { ".validate": "newData.isString() && newData.val().length <= 100 && newData.val().beginsWith('https://www.google.com/maps?q=')" },
-        "$other":    { ".validate": false }
-      }
+        "name": {
+          ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 100"
+        },
+        "phone": {
+          ".validate": "newData.isString() && newData.val().length <= 20"
+        },
+        "service": {
+          ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 100"
+        },
+        "message": {
+          ".validate": "newData.isString() && newData.val().length <= 1000"
+        },
+        "source": {
+          ".validate": "newData.isString() && newData.val().length <= 100"
+        },
+        "status": {
+          ".write": "auth != null && root.child('employees').child(auth.uid).child('active').val() === true && data.parent().child('assignedTo').val() === auth.uid && data.parent().child('status').val() === 'assigned' && newData.val() === 'completed'",
+          ".validate": "newData.isString() && (newData.val() === 'new' || (auth != null && (((auth.token.email === 'avrok.ac.services.01@gmail.com' && auth.token.email_verified === true) && (newData.val() === 'assigned' || newData.val() === 'completed' || newData.val() === 'done')) || (newData.val() === 'completed' && data.val() === 'assigned'))))"
+        },
+        "createdAt": {
+          ".validate": "newData.val() === now || newData.val() === data.val()"
+        },
+        "lat": {
+          ".validate": "newData.isNumber() && newData.val() >= -90 && newData.val() <= 90"
+        },
+        "lng": {
+          ".validate": "newData.isNumber() && newData.val() >= -180 && newData.val() <= 180"
+        },
+        "accuracy": {
+          ".validate": "newData.isNumber() && newData.val() >= 0"
+        },
+        "mapsLink": {
+          ".validate": "newData.isString() && newData.val().length <= 100 && newData.val().beginsWith('https://www.google.com/maps?q=')"
+        },
+        "completedAt": {
+          ".write": "auth != null && root.child('employees').child(auth.uid).child('active').val() === true && data.parent().child('assignedTo').val() === auth.uid && data.parent().child('status').val() === 'assigned'",
+          ".validate": "auth != null && newData.isNumber()"
+        },
+        "assignedTo": {
+          ".validate": "auth != null && auth.token.email === 'avrok.ac.services.01@gmail.com' && auth.token.email_verified === true && newData.isString()"
+        },
+        "assignedName": {
+          ".validate": "auth != null && auth.token.email === 'avrok.ac.services.01@gmail.com' && auth.token.email_verified === true && newData.isString() && newData.val().length <= 100"
+        },
+        "assignedAt": {
+          ".validate": "auth != null && auth.token.email === 'avrok.ac.services.01@gmail.com' && auth.token.email_verified === true && newData.isNumber()"
+        },
+        "approvedAt": {
+          ".validate": "auth != null && auth.token.email === 'avrok.ac.services.01@gmail.com' && auth.token.email_verified === true && newData.isNumber()"
+        },
+        "$other": {
+          ".validate": false
+        }
+      },
+      ".indexOn": [
+        "assignedTo"
+      ]
+    },
+    "orderHistory": {
+      ".read": "auth != null && auth.token.email === 'avrok.ac.services.01@gmail.com' && auth.token.email_verified === true",
+      ".write": "auth != null && auth.token.email === 'avrok.ac.services.01@gmail.com' && auth.token.email_verified === true"
     }
   }
 }
