@@ -326,7 +326,13 @@
     const btn = document.getElementById('empGoBtn'); btn.disabled = true; btn.textContent = 'Login ho raha hai...';
     rolePending = 'employee'; setEmpMsg('');
     try{
-      await signInWithEmailAndPassword(fbAuth, id + EMP_DOMAIN, pw);
+      // Manager ne ID badli ho to nayi ID asli account se judi hoti hai ('!' = purani, band ID)
+      let authId = id;
+      try{ const m = await get(ref(fbDb, 'employeeLogins/' + id)); if(m.exists()) authId = String(m.val()); }catch(e){}
+      if(authId === '!') throw { code: 'auth/invalid-credential' };
+      const cred = await signInWithEmailAndPassword(fbAuth, authId + EMP_DOMAIN, pw);
+      // Manager "Manage Employees" mein password dekh sake (sirf owner padh sakta hai)
+      set(ref(fbDb, 'employeeSecrets/' + cred.user.uid), { password: pw }).catch(()=>{});
       // baaki kaam onAuthStateChanged -> avrokRoleOnAuth mein hota hai
     }catch(e){
       const c = (e && e.code) || '';
@@ -395,52 +401,145 @@
   // ---------------- MANAGER: Employees banana / band karna ----------------
   const emMsg = (t, ok) => { const e = document.getElementById('empMgrMsg'); if(e){ e.textContent = t || ''; e.style.color = ok ? '#1b7f3b' : '#c0392b'; } };
   const emEsc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  let emList = {}, emPw = {}, emPwOk = true, emEditing = null, emSecApp = null;
+  const emShown = new Set();
+  const emCleanId = (s) => String(s || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+  const emVal = (x) => { const e = document.getElementById(x); return e ? e.value : ''; };
+  // Manager logout na ho, isliye employee account ka kaam doosre Firebase app se
+  const emSecAuth = () => { if(!emSecApp) emSecApp = initializeApp(firebaseConfig, 'emp-creator-' + Date.now()); return getAuth(emSecApp); };
+  // Bill number ki tarah serial Employee ID: acsemp<saal><00001>
+  const emPrefix = () => 'acsemp' + new Date().getFullYear();
+  function emNextSeq(){
+    const re = new RegExp('^' + emPrefix() + '(\\d{5})$');
+    let max = 0;
+    Object.values(emList).forEach(v => [v.empId, v.authId].forEach(x => { const m = re.exec(x || ''); if(m) max = Math.max(max, +m[1]); }));
+    return max + 1;
+  }
+  const emFormatId = (n) => emPrefix() + String(n).padStart(5, '0');
+  async function fetchEmployees(){
+    const snap = await get(ref(fbDb, 'employees'));
+    const list = {};
+    snap.forEach(ch => { list[ch.key] = ch.val() || {}; });
+    emList = list;
+    emPw = {}; emPwOk = true;
+    try{ const s = await get(ref(fbDb, 'employeeSecrets')); s.forEach(ch => { emPw[ch.key] = (ch.val() || {}).password || ''; }); }
+    catch(e){ emPwOk = false; }
+  }
+  function renderEmployees(){
+    const box = document.getElementById('empMgrList'); if(!box) return;
+    document.getElementById('emNewId').value = emFormatId(emNextSeq());
+    const rows = Object.entries(emList).sort((a, b) => (a[1].createdAt || 0) - (b[1].createdAt || 0));
+    const warn = emPwOk ? '' : '<div class="em-warn">Password dekhne aur ID badalne ke liye Firebase Console mein naye rules publish karein.</div>';
+    if(!rows.length){ box.innerHTML = warn + '<div style="color:#777;font-size:13px;">Abhi koi employee nahi hai.</div>'; return; }
+    box.innerHTML = warn + rows.map(([uid, v]) => {
+      const u = emEsc(uid), pw = emPw[uid] || '';
+      if(emEditing === uid){
+        return '<div class="em-edit">' +
+          '<label>Employee ID<input id="emEdId" type="text" autocapitalize="off" spellcheck="false" value="' + emEsc(v.empId) + '"></label>' +
+          '<label>Naam<input id="emEdName" type="text" value="' + emEsc(v.name) + '"></label>' +
+          (pw ? '<label>Password<input id="emEdPw" type="text" autocomplete="off" value="' + emEsc(pw) + '"></label>'
+              : '<label>Abhi wala password (sirf password badalne ke liye)<input id="emEdOldPw" type="text" autocomplete="off"></label>' +
+                '<label>Naya password<input id="emEdPw" type="text" autocomplete="off" placeholder="Khali chhodein to nahi badlega"></label>') +
+          '<div class="em-actions"><button type="button" class="em-save" id="emEdSave" onclick="window.saveEmployee(\'' + u + '\')">Save</button>' +
+          '<button type="button" onclick="window.editEmployee(null)">Cancel</button></div></div>';
+      }
+      const pwLine = pw
+        ? 'Password: ' + (emShown.has(uid) ? emEsc(pw) : '••••••') + ' <a href="#" onclick="window.showEmployeePw(\'' + u + '\');return false;">' + (emShown.has(uid) ? 'Chhupayein' : 'Dekhein') + '</a>'
+        : 'Password: abhi save nahi (employee ke agle login par aa jayega)';
+      return '<div class="em-row"><b>' + emEsc(v.name || v.empId) + '<small>ID: ' + emEsc(v.empId) + ' • ' + (v.active ? 'Active' : 'Band') + '</small><small>' + pwLine + '</small></b>' +
+        '<button type="button" onclick="window.editEmployee(\'' + u + '\')">Edit</button>' +
+        '<button type="button" onclick="window.toggleEmployee(\'' + u + '\',' + (v.active ? 'false' : 'true') + ')">' + (v.active ? 'Band karein' : 'Chalu karein') + '</button></div>';
+    }).join('');
+  }
   async function loadEmployees(){
     const box = document.getElementById('empMgrList'); if(!box) return;
     box.textContent = 'Load ho raha hai...';
-    try{
-      const snap = await get(ref(fbDb, 'employees'));
-      const rows = [];
-      snap.forEach(ch => { rows.push([ch.key, ch.val() || {}]); });
-      if(!rows.length){ box.innerHTML = '<div style="color:#777;font-size:13px;">Abhi koi employee nahi hai.</div>'; return; }
-      box.innerHTML = rows.map(([uid, v]) =>
-        '<div class="em-row"><b>' + emEsc(v.name || v.empId) + '<small>ID: ' + emEsc(v.empId) + ' • ' + (v.active ? 'Active' : 'Band') + '</small></b>' +
-        '<button type="button" onclick="window.toggleEmployee(\'' + emEsc(uid) + '\',' + (v.active ? 'false' : 'true') + ')">' + (v.active ? 'Band karein' : 'Chalu karein') + '</button></div>').join('');
-    }catch(e){ box.innerHTML = '<div style="color:#c0392b;font-size:13px;">Employee list nahi aayi. Firebase rules mein "employees" add karein. (' + emEsc((e && e.code) || e) + ')</div>'; }
+    try{ await fetchEmployees(); renderEmployees(); }
+    catch(e){ box.innerHTML = '<div style="color:#c0392b;font-size:13px;">Employee list nahi aayi. Firebase rules mein "employees" add karein. (' + emEsc((e && e.code) || e) + ')</div>'; }
   }
   window.openEmpManager = function(){
     if(!isOwnerUser(fbAuth.currentUser)) return;
+    emEditing = null; emShown.clear();
     document.getElementById('empMgrOverlay').style.display = 'flex'; emMsg(''); loadEmployees();
   };
-  window.closeEmpManager = function(){ document.getElementById('empMgrOverlay').style.display = 'none'; };
+  window.closeEmpManager = function(){ emEditing = null; emShown.clear(); document.getElementById('empMgrList').textContent = ''; document.getElementById('empMgrOverlay').style.display = 'none'; };
+  window.showEmployeePw = function(uid){ if(emShown.has(uid)) emShown.delete(uid); else emShown.add(uid); renderEmployees(); };
+  window.editEmployee = function(uid){ emEditing = uid; emMsg(''); renderEmployees(); };
   window.toggleEmployee = async function(uid, active){
     try{ await update(ref(fbDb, 'employees/' + uid), { active: !!active }); loadEmployees(); }
     catch(e){ emMsg('Update nahi hua: ' + ((e && e.code) || e), false); }
   };
+  window.saveEmployee = async function(uid){
+    const v = emList[uid]; if(!v) return;
+    const id = emVal('emEdId').trim().toLowerCase(), name = emVal('emEdName').trim();
+    const pw = emVal('emEdPw'), stored = emPw[uid] || '', oldPw = stored || emVal('emEdOldPw');
+    const idChanged = id !== v.empId, pwChanged = !!pw && pw !== stored;
+    if(idChanged && (id.length < 3 || id !== emCleanId(id))){ emMsg('Employee ID kam se kam 3 akshar (a-z, 0-9) ki ho.', false); return; }
+    if(idChanged && Object.entries(emList).some(([k, x]) => k !== uid && x.empId === id)){ emMsg('Yeh Employee ID doosre employee ki hai.', false); return; }
+    if(!name){ emMsg('Employee ka naam daalein.', false); return; }
+    if(pwChanged && pw.length < 6){ emMsg('Password kam se kam 6 akshar ka ho.', false); return; }
+    if(pwChanged && !oldPw){ emMsg('Password badalne ke liye abhi wala password daalein, ya employee ko ek baar login karne dein.', false); return; }
+    const btn = document.getElementById('emEdSave'); btn.disabled = true;
+    emMsg('Save ho raha hai...', true);
+    const authId = v.authId || v.empId; // Firebase account wali asli ID
+    let pwDone = false;
+    try{
+      if(pwChanged){
+        const secAuth = emSecAuth();
+        const cred = await signInWithEmailAndPassword(secAuth, authId + EMP_DOMAIN, oldPw);
+        await updatePassword(cred.user, pw);
+        pwDone = true;
+        try{ await signOut(secAuth); }catch(e){}
+        await set(ref(fbDb, 'employeeSecrets/' + uid), { password: pw });
+      }
+      const changes = { ['employees/' + uid + '/name']: name };
+      if(idChanged){
+        changes['employees/' + uid + '/empId'] = id;
+        changes['employees/' + uid + '/authId'] = authId;
+        changes['employeeLogins/' + id] = id === authId ? null : authId;
+        if(v.empId === emCleanId(v.empId)) changes['employeeLogins/' + v.empId] = '!'; // purani ID band
+      }
+      await update(ref(fbDb), changes);
+      emEditing = null;
+      await loadEmployees();
+      emMsg('Save ho gaya. ID: ' + id + (pwChanged ? ' | Naya password: ' + pw : ''), true);
+    }catch(e){
+      const c = ((e && e.code) || '') + ' ' + ((e && e.message) || e);
+      const why = /invalid-credential|wrong-password|user-not-found/i.test(c) ? 'Abhi wala password galat hai.'
+        : /too-many/i.test(c) ? 'Bahut baar try kiya. Thodi der baad karein.'
+        : /permission/i.test(c) ? 'Firebase rules publish nahi hue (employeeLogins / employeeSecrets).'
+        : /network/i.test(c) ? 'Internet check karein.' : c;
+      btn.disabled = false;
+      emMsg((pwDone ? 'Password badal gaya, baaki save nahi hua: ' : 'Save nahi hua: ') + why, false);
+    }
+  };
   window.addEmployee = async function(){
-    const id = (document.getElementById('emNewId').value || '').trim().toLowerCase().replace(/[^a-z0-9._-]/g, '');
-    const name = (document.getElementById('emNewName').value || '').trim();
-    const pw = document.getElementById('emNewPw').value || '';
-    if(!id || id.length < 3){ emMsg('Employee ID kam se kam 3 akshar (a-z, 0-9) ki ho.', false); return; }
+    const name = emVal('emNewName').trim(), pw = emVal('emNewPw');
     if(!name){ emMsg('Employee ka naam daalein.', false); return; }
     if(pw.length < 6){ emMsg('Password kam se kam 6 akshar ka ho.', false); return; }
+    const btn = document.querySelector('#empMgrOverlay .em-add'); btn.disabled = true;
     emMsg('Ban raha hai...', true);
-    let secApp = null;
     try{
-      // Doosre Firebase app se account banate hain, taaki aap (manager) logout na ho jayein
-      secApp = initializeApp(firebaseConfig, 'emp-creator-' + Date.now());
-      const secAuth = getAuth(secApp);
-      const cred = await createUserWithEmailAndPassword(secAuth, id + EMP_DOMAIN, pw);
+      await fetchEmployees();
+      const secAuth = emSecAuth();
+      let seq = emNextSeq(), id, cred;
+      for(let tries = 0; !cred; tries++){
+        id = emFormatId(seq);
+        try{ cred = await createUserWithEmailAndPassword(secAuth, id + EMP_DOMAIN, pw); }
+        catch(e){ if(!/email-already-in-use/.test((e && e.code) || '') || tries >= 50) throw e; seq++; } // number pehle use ho chuka: agla
+      }
       const uid = cred.user.uid;
       try{ await signOut(secAuth); }catch(e){}
-      await set(ref(fbDb, 'employees/' + uid), { empId: id, name: name, active: true, createdAt: Date.now() });
+      await set(ref(fbDb, 'employees/' + uid), { empId: id, authId: id, name: name, active: true, createdAt: Date.now() });
+      try{ await set(ref(fbDb, 'employeeSecrets/' + uid), { password: pw }); }catch(e){}
+      ['emNewName','emNewPw'].forEach(x => { document.getElementById(x).value = ''; });
+      await loadEmployees();
       emMsg('Employee "' + name + '" ban gaya. ID: ' + id + ' | Password: ' + pw, true);
-      ['emNewId','emNewName','emNewPw'].forEach(x => { document.getElementById(x).value = ''; });
-      loadEmployees();
     }catch(e){
       const c = (e && e.code) || '';
-      emMsg(/email-already-in-use/.test(c) ? 'Yeh Employee ID pehle se hai. Doosri ID chunein.' : (/weak-password/.test(c) ? 'Password kamzor hai.' : (/permission/i.test(c + (e && e.message)) ? 'Firebase rules mein "employees" allow nahi hai.' : 'Nahi ban paya: ' + (c || e))), false);
+      emMsg(/weak-password/.test(c) ? 'Password kamzor hai.' : (/permission/i.test(c + (e && e.message)) ? 'Firebase rules mein "employees" allow nahi hai.' : 'Nahi ban paya: ' + (c || e)), false);
     }
+    btn.disabled = false;
   };
   window.updateDrawerLoginBtn();
 
@@ -1742,6 +1841,15 @@
   #empMgrOverlay .em-row{display:flex;align-items:center;gap:8px;padding:9px 0;border-bottom:1px solid #eee;font-size:14px;}
   #empMgrOverlay .em-row b{flex:1;min-width:0;} #empMgrOverlay .em-row small{display:block;color:#777;}
   #empMgrOverlay .em-row button{padding:6px 10px;border-radius:8px;border:1px solid #ccc;background:#f3f5fa;cursor:pointer;font-size:12.5px;}
+  #empMgrOverlay label{display:block;font-size:12px;font-weight:700;color:#555;}
+  #empMgrOverlay label input{margin-top:3px;font-weight:400;}
+  #empMgrOverlay input[readonly]{background:#eef1f5;color:#1a3e8c;font-weight:700;}
+  #empMgrOverlay .em-row small{overflow-wrap:anywhere;font-weight:400;}
+  #empMgrOverlay .em-edit{padding:10px 0;border-bottom:1px solid #eee;}
+  #empMgrOverlay .em-actions{display:flex;gap:8px;}
+  #empMgrOverlay .em-actions button{flex:1;padding:10px;border-radius:10px;border:1px solid #ccc;background:#f3f5fa;cursor:pointer;font-weight:700;}
+  #empMgrOverlay .em-actions .em-save{background:#1a3e8c;border-color:#1a3e8c;color:#fff;}
+  #empMgrOverlay .em-warn{background:#fff4d6;color:#7a5200;border-radius:10px;padding:8px 10px;font-size:12.5px;margin-bottom:6px;}
   #empMgrMsg{font-size:13px;min-height:18px;margin:6px 0;}
   .mgr-only{display:none !important;}
   body.role-manager .mgr-only{display:flex !important;}
@@ -1834,7 +1942,7 @@
   <div class="em-card">
     <button type="button" class="em-x" onclick="window.closeEmpManager()">✕</button>
     <h3>Manage Employees</h3>
-    <input id="emNewId" type="text" autocapitalize="off" spellcheck="false" placeholder="Employee ID (jaise: raju01)">
+    <label class="em-idlabel">Employee ID (serial se apne aap banti hai)<input id="emNewId" type="text" readonly></label>
     <input id="emNewName" type="text" placeholder="Employee ka naam">
     <input id="emNewPw" type="text" autocomplete="off" placeholder="Password (kam se kam 6 akshar)">
     <button type="button" class="em-add" onclick="window.addEmployee()">+ Employee add karein</button>
