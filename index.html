@@ -266,6 +266,8 @@
   const EMPLOYEE_OWNER_EMAIL = 'avrok.ac.services.01@gmail.com';
   const EMP_DOMAIN = '@employee.avrok';
   let rolePending = null, activeRole = null; // 'manager' | 'employee'
+  // ID "ACS/E-ID/2026/0001" jaisi dikhti hai; login/Firebase mein "/" nahi chalta, isliye "-" banta hai
+  const empKey = (s) => String(s || '').trim().toLowerCase().replace(/\//g, '-').replace(/[^a-z0-9._-]/g, '');
   const isOwnerUser = (u) => !!(u && u.email && u.email.toLowerCase() === EMPLOYEE_OWNER_EMAIL);
   const isEmployeeUser = (u) => !!(u && u.email && u.email.toLowerCase().endsWith(EMP_DOMAIN));
   const gateEl = () => document.getElementById('roleGate');
@@ -320,7 +322,7 @@
     showEmpLogin();
   };
   window.avrokEmployeeLogin = async function(){
-    const id = (document.getElementById('empIdInput').value || '').trim().toLowerCase().replace(/[^a-z0-9._-]/g, '');
+    const id = empKey(document.getElementById('empIdInput').value);
     const pw = document.getElementById('empPwInput').value || '';
     if(!id || !pw){ setEmpMsg('Employee ID aur password dono daalein.'); return; }
     const btn = document.getElementById('empGoBtn'); btn.disabled = true; btn.textContent = 'Login ho raha hai...';
@@ -403,19 +405,49 @@
   const emEsc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   let emList = {}, emPw = {}, emPwOk = true, emEditing = null, emSecApp = null;
   const emShown = new Set();
-  const emCleanId = (s) => String(s || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
   const emVal = (x) => { const e = document.getElementById(x); return e ? e.value : ''; };
   // Manager logout na ho, isliye employee account ka kaam doosre Firebase app se
   const emSecAuth = () => { if(!emSecApp) emSecApp = initializeApp(firebaseConfig, 'emp-creator-' + Date.now()); return getAuth(emSecApp); };
-  // Bill number ki tarah serial Employee ID: acsemp<saal><00001>
-  const emPrefix = () => 'acsemp' + new Date().getFullYear();
+  // Bill number ki tarah serial Employee ID: ACS/E-ID/<saal>/<0001>
+  const emPrefix = () => 'ACS/E-ID/' + new Date().getFullYear() + '/';
   function emNextSeq(){
-    const re = new RegExp('^' + emPrefix() + '(\\d{5})$');
+    const re = new RegExp('^' + empKey(emPrefix()) + '(\\d{4,})$');
     let max = 0;
-    Object.values(emList).forEach(v => [v.empId, v.authId].forEach(x => { const m = re.exec(x || ''); if(m) max = Math.max(max, +m[1]); }));
+    Object.values(emList).forEach(v => [v.empId, v.authId].forEach(x => { const m = re.exec(empKey(x)); if(m) max = Math.max(max, +m[1]); }));
     return max + 1;
   }
-  const emFormatId = (n) => emPrefix() + String(n).padStart(5, '0');
+  const emFormatId = (n) => emPrefix() + String(n).padStart(4, '0');
+  // ---- Photo: chhoti (320px) karke employee record mein hi save hoti hai ----
+  let emNewPhoto = '', emEdPhoto; // emEdPhoto: undefined = badlav nahi, '' = hatao
+  const emSafePhoto = (p) => /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(p || '') ? p : '';
+  const emAvatar = (photo, name) => emSafePhoto(photo)
+    ? '<img class="em-photo" alt="" src="' + photo + '">'
+    : '<span class="em-photo">' + emEsc(String(name || '?').trim().charAt(0).toUpperCase() || '?') + '</span>';
+  function emShrinkPhoto(file){
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file), img = new Image();
+      img.onload = () => {
+        const side = Math.min(img.width, img.height), size = Math.min(320, side);
+        const c = document.createElement('canvas'); c.width = c.height = size;
+        const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, size, size);
+        g.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, size, size);
+        URL.revokeObjectURL(url); resolve(c.toDataURL('image/jpeg', 0.8));
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('photo')); };
+      img.src = url;
+    });
+  }
+  window.pickEmployeePhoto = async function(input, isEdit){
+    const file = input.files && input.files[0]; input.value = '';
+    if(!file) return;
+    try{
+      const data = await emShrinkPhoto(file);
+      if(isEdit) emEdPhoto = data; else emNewPhoto = data;
+      document.getElementById(isEdit ? 'emEdPreview' : 'emNewPreview').innerHTML = emAvatar(data);
+    }catch(e){ emMsg('Yeh photo nahi khuli. Doosri photo chunein.', false); }
+  };
+  window.removeEmployeePhoto = function(){ emEdPhoto = ''; document.getElementById('emEdPreview').innerHTML = emAvatar('', emVal('emEdName')); };
+  window.useSerialId = function(){ document.getElementById('emEdId').value = emFormatId(emNextSeq()); };
   async function fetchEmployees(){
     const snap = await get(ref(fbDb, 'employees'));
     const list = {};
@@ -435,7 +467,11 @@
       const u = emEsc(uid), pw = emPw[uid] || '';
       if(emEditing === uid){
         return '<div class="em-edit">' +
+          '<div class="em-photorow"><span id="emEdPreview">' + emAvatar(v.photo, v.name) + '</span>' +
+          '<label class="em-pick">Photo badlein<input type="file" accept="image/*" hidden onchange="window.pickEmployeePhoto(this,true)"></label>' +
+          '<button type="button" onclick="window.removeEmployeePhoto()">Hatayein</button></div>' +
           '<label>Employee ID<input id="emEdId" type="text" autocapitalize="off" spellcheck="false" value="' + emEsc(v.empId) + '"></label>' +
+          (/^ACS\/E-ID\//.test(v.empId || '') ? '' : '<button type="button" class="em-serial" onclick="window.useSerialId()">Nayi serial ID lagayein (' + emEsc(emFormatId(emNextSeq())) + ')</button>') +
           '<label>Naam<input id="emEdName" type="text" value="' + emEsc(v.name) + '"></label>' +
           (pw ? '<label>Password<input id="emEdPw" type="text" autocomplete="off" value="' + emEsc(pw) + '"></label>'
               : '<label>Abhi wala password (sirf password badalne ke liye)<input id="emEdOldPw" type="text" autocomplete="off"></label>' +
@@ -446,7 +482,7 @@
       const pwLine = pw
         ? 'Password: ' + (emShown.has(uid) ? emEsc(pw) : '••••••') + ' <a href="#" onclick="window.showEmployeePw(\'' + u + '\');return false;">' + (emShown.has(uid) ? 'Chhupayein' : 'Dekhein') + '</a>'
         : 'Password: abhi save nahi (employee ke agle login par aa jayega)';
-      return '<div class="em-row"><b>' + emEsc(v.name || v.empId) + '<small>ID: ' + emEsc(v.empId) + ' • ' + (v.active ? 'Active' : 'Band') + '</small><small>' + pwLine + '</small></b>' +
+      return '<div class="em-row">' + emAvatar(v.photo, v.name) + '<b>' + emEsc(v.name || v.empId) + '<small>ID: ' + emEsc(v.empId) + ' • ' + (v.active ? 'Active' : 'Band') + '</small><small>' + pwLine + '</small></b>' +
         '<button type="button" onclick="window.editEmployee(\'' + u + '\')">Edit</button>' +
         '<button type="button" onclick="window.toggleEmployee(\'' + u + '\',' + (v.active ? 'false' : 'true') + ')">' + (v.active ? 'Band karein' : 'Chalu karein') + '</button></div>';
     }).join('');
@@ -459,23 +495,24 @@
   }
   window.openEmpManager = function(){
     if(!isOwnerUser(fbAuth.currentUser)) return;
-    emEditing = null; emShown.clear();
+    emEditing = null; emShown.clear(); emNewPhoto = ''; document.getElementById('emNewPreview').innerHTML = emAvatar('', '+');
     document.getElementById('empMgrOverlay').style.display = 'flex'; emMsg(''); loadEmployees();
   };
   window.closeEmpManager = function(){ emEditing = null; emShown.clear(); document.getElementById('empMgrList').textContent = ''; document.getElementById('empMgrOverlay').style.display = 'none'; };
   window.showEmployeePw = function(uid){ if(emShown.has(uid)) emShown.delete(uid); else emShown.add(uid); renderEmployees(); };
-  window.editEmployee = function(uid){ emEditing = uid; emMsg(''); renderEmployees(); };
+  window.editEmployee = function(uid){ emEditing = uid; emEdPhoto = undefined; emMsg(''); renderEmployees(); };
   window.toggleEmployee = async function(uid, active){
     try{ await update(ref(fbDb, 'employees/' + uid), { active: !!active }); loadEmployees(); }
     catch(e){ emMsg('Update nahi hua: ' + ((e && e.code) || e), false); }
   };
   window.saveEmployee = async function(uid){
     const v = emList[uid]; if(!v) return;
-    const id = emVal('emEdId').trim().toLowerCase(), name = emVal('emEdName').trim();
+    let id = emVal('emEdId').trim(); if(/^acs\/e-id\//i.test(id)) id = id.toUpperCase();
+    const key = empKey(id), oldKey = empKey(v.empId), name = emVal('emEdName').trim();
     const pw = emVal('emEdPw'), stored = emPw[uid] || '', oldPw = stored || emVal('emEdOldPw');
     const idChanged = id !== v.empId, pwChanged = !!pw && pw !== stored;
-    if(idChanged && (id.length < 3 || id !== emCleanId(id))){ emMsg('Employee ID kam se kam 3 akshar (a-z, 0-9) ki ho.', false); return; }
-    if(idChanged && Object.entries(emList).some(([k, x]) => k !== uid && x.empId === id)){ emMsg('Yeh Employee ID doosre employee ki hai.', false); return; }
+    if(idChanged && (key.length < 3 || !/^[A-Za-z0-9_\/-]+$/.test(id))){ emMsg('Employee ID mein sirf a-z, 0-9, "/" aur "-" chalega (kam se kam 3).', false); return; }
+    if(idChanged && Object.entries(emList).some(([k, x]) => k !== uid && empKey(x.empId) === key)){ emMsg('Yeh Employee ID doosre employee ki hai.', false); return; }
     if(!name){ emMsg('Employee ka naam daalein.', false); return; }
     if(pwChanged && pw.length < 6){ emMsg('Password kam se kam 6 akshar ka ho.', false); return; }
     if(pwChanged && !oldPw){ emMsg('Password badalne ke liye abhi wala password daalein, ya employee ko ek baar login karne dein.', false); return; }
@@ -493,11 +530,14 @@
         await set(ref(fbDb, 'employeeSecrets/' + uid), { password: pw });
       }
       const changes = { ['employees/' + uid + '/name']: name };
+      if(emEdPhoto !== undefined) changes['employees/' + uid + '/photo'] = emEdPhoto || null;
       if(idChanged){
         changes['employees/' + uid + '/empId'] = id;
         changes['employees/' + uid + '/authId'] = authId;
-        changes['employeeLogins/' + id] = id === authId ? null : authId;
-        if(v.empId === emCleanId(v.empId)) changes['employeeLogins/' + v.empId] = '!'; // purani ID band
+        if(key !== oldKey){
+          changes['employeeLogins/' + key] = key === authId ? null : authId;
+          if(!oldKey.includes('.')) changes['employeeLogins/' + oldKey] = '!'; // purani ID band
+        }
       }
       await update(ref(fbDb), changes);
       emEditing = null;
@@ -525,14 +565,15 @@
       let seq = emNextSeq(), id, cred;
       for(let tries = 0; !cred; tries++){
         id = emFormatId(seq);
-        try{ cred = await createUserWithEmailAndPassword(secAuth, id + EMP_DOMAIN, pw); }
+        try{ cred = await createUserWithEmailAndPassword(secAuth, empKey(id) + EMP_DOMAIN, pw); }
         catch(e){ if(!/email-already-in-use/.test((e && e.code) || '') || tries >= 50) throw e; seq++; } // number pehle use ho chuka: agla
       }
       const uid = cred.user.uid;
       try{ await signOut(secAuth); }catch(e){}
-      await set(ref(fbDb, 'employees/' + uid), { empId: id, authId: id, name: name, active: true, createdAt: Date.now() });
+      await set(ref(fbDb, 'employees/' + uid), { empId: id, authId: empKey(id), name: name, active: true, createdAt: Date.now(), photo: emNewPhoto || null });
       try{ await set(ref(fbDb, 'employeeSecrets/' + uid), { password: pw }); }catch(e){}
       ['emNewName','emNewPw'].forEach(x => { document.getElementById(x).value = ''; });
+      emNewPhoto = ''; document.getElementById('emNewPreview').innerHTML = emAvatar('', '+');
       await loadEmployees();
       emMsg('Employee "' + name + '" ban gaya. ID: ' + id + ' | Password: ' + pw, true);
     }catch(e){
@@ -1839,7 +1880,7 @@
   #empMgrOverlay .em-add{width:100%;padding:11px;border:none;border-radius:10px;background:#1a3e8c;color:#fff;font-weight:700;font-size:15px;cursor:pointer;}
   #empMgrOverlay .em-x{position:absolute;top:10px;right:10px;width:34px;height:34px;border-radius:50%;border:0;background:#eef1f5;cursor:pointer;}
   #empMgrOverlay .em-row{display:flex;align-items:center;gap:8px;padding:9px 0;border-bottom:1px solid #eee;font-size:14px;}
-  #empMgrOverlay .em-row b{flex:1;min-width:0;} #empMgrOverlay .em-row small{display:block;color:#777;}
+  #empMgrOverlay .em-row{flex-wrap:wrap;} #empMgrOverlay .em-row b{flex:1 1 70%;min-width:0;} #empMgrOverlay .em-row button:first-of-type{margin-left:auto;} #empMgrOverlay .em-row small{display:block;color:#777;}
   #empMgrOverlay .em-row button{padding:6px 10px;border-radius:8px;border:1px solid #ccc;background:#f3f5fa;cursor:pointer;font-size:12.5px;}
   #empMgrOverlay label{display:block;font-size:12px;font-weight:700;color:#555;}
   #empMgrOverlay label input{margin-top:3px;font-weight:400;}
@@ -1850,6 +1891,10 @@
   #empMgrOverlay .em-actions button{flex:1;padding:10px;border-radius:10px;border:1px solid #ccc;background:#f3f5fa;cursor:pointer;font-weight:700;}
   #empMgrOverlay .em-actions .em-save{background:#1a3e8c;border-color:#1a3e8c;color:#fff;}
   #empMgrOverlay .em-warn{background:#fff4d6;color:#7a5200;border-radius:10px;padding:8px 10px;font-size:12.5px;margin-bottom:6px;}
+  #empMgrOverlay .em-photo{width:48px;height:48px;border-radius:50%;object-fit:cover;flex:0 0 48px;display:flex;align-items:center;justify-content:center;background:#e3e9f7;color:#1a3e8c;font-weight:800;font-size:18px;}
+  #empMgrOverlay .em-photorow{display:flex;align-items:center;gap:10px;margin:4px 0 10px;}
+  #empMgrOverlay .em-pick,#empMgrOverlay .em-photorow button,#empMgrOverlay .em-serial{padding:9px 12px;border-radius:10px;border:1px solid #ccd2de;background:#f3f5fa;color:#14213d;font-size:13px;font-weight:700;cursor:pointer;}
+  #empMgrOverlay .em-serial{margin-bottom:8px;}
   #empMgrMsg{font-size:13px;min-height:18px;margin:6px 0;}
   .mgr-only{display:none !important;}
   body.role-manager .mgr-only{display:flex !important;}
@@ -1943,6 +1988,7 @@
     <button type="button" class="em-x" onclick="window.closeEmpManager()">✕</button>
     <h3>Manage Employees</h3>
     <label class="em-idlabel">Employee ID (serial se apne aap banti hai)<input id="emNewId" type="text" readonly></label>
+    <div class="em-photorow"><span id="emNewPreview"></span><label class="em-pick">📷 Photo chunein<input type="file" accept="image/*" hidden onchange="window.pickEmployeePhoto(this,false)"></label></div>
     <input id="emNewName" type="text" placeholder="Employee ka naam">
     <input id="emNewPw" type="text" autocomplete="off" placeholder="Password (kam se kam 6 akshar)">
     <button type="button" class="em-add" onclick="window.addEmployee()">+ Employee add karein</button>
