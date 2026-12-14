@@ -1,9 +1,4 @@
-{
-  "rules": {
-    "users": {
-      "$uid": {
-        ".read": "auth != null && auth.uid === $uid",
-        ".write": "auth != null && auth.uid === $uid",
+auth.uid === $uid",
         "bills": {
           ".read": "auth != null && auth.token.email === 'avrok.ac.services.01@gmail.com' && auth.token.email_verified === true && root.child('employees').child($uid).exists()"
         }
@@ -89,12 +84,7 @@
           ".validate": "auth != null && auth.token.email === 'avrok.ac.services.01@gmail.com' && auth.token.email_verified === true && newData.isNumber()"
         },
         "approvedAt": {
-          ".validate": "auth != null && auth.token.email === 'avrok.ac.services.01@gmail.com' && auth.token.email_verified === true && newData.isNumber()"
-        },
-        "orderNo": {
-          ".validate": "auth != null && auth.token.email === 'avrok.ac.services.01@gmail.com' && auth.token.email_verified === true && newData.isString() && newData.val().length <= 30"
-        },
-        "$other": {
+          ".validate": "auth != null && auth.token.email === 'avrok.ac.services.01@gmail.com' && auth.tok
           ".validate": false
         }
       },
