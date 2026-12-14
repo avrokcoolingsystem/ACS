@@ -796,7 +796,7 @@
     (await get(ref(fbDb, 'employees'))).forEach(ch => { const v = ch.val() || {}; if(v.active && !v.deleted && !v.purged) out.push({ uid: ch.key, name: v.name || v.empId, empId: v.empId }); });
     return out;
   };
-  // Bill number jaisa serial Booking No.: ACS/SRV/<saal>/<0001>. Manager ke app mein, booking ke time ke hisaab se lagta hai.
+  // Bill number jaisa serial Booking No.: ACS/SO/<saal>/<0001>. Manager ke app mein, booking ke time ke hisaab se lagta hai.
   // Sirf website visit (booking nahi ki) ko number nahi milta.
   let ordNumbering = Promise.resolve(); // ek ke baad ek, taaki ek order ko do number na milein
   window.numberServiceOrders = function(list){
@@ -808,7 +808,7 @@
         if(have.exists()){ o.orderNo = have.val(); continue; }
         const year = new Date(o.createdAt || Date.now()).getFullYear();
         const c = await runTransaction(ref(fbDb, 'orderCounter/' + year), n => (n || 0) + 1);
-        const no = 'ACS/SRV/' + year + '/' + String(c.snapshot.val()).padStart(4, '0');
+        const no = 'ACS/SO/' + year + '/' + String(c.snapshot.val()).padStart(4, '0');
         const r = await runTransaction(ref(fbDb, 'serviceOrders/' + o.id + '/orderNo'), old => old ? undefined : no);
         o.orderNo = r.snapshot.val() || no;
       }
